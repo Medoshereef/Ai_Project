@@ -11,7 +11,7 @@ if __name__ == "__main__":
     for name, r in results.items():
         sim = simulate(tasks, servers, r["best_allocation"])
         print(f"{name:12s} makespan={sim['makespan']:.2f}  cost={sim['total_cost']:.4f}  "
-              f"unallocated={sim['unallocated']}  fitness={r['best_fitness']:.3f}  "
-              f"runtime={r['runtime']:.6f}s")
+            f"unallocated={sim['unallocated']}  fitness={r['best_fitness']:.3f}  "
+            f"runtime={r['runtime']:.6f}s")
 
     # TODO: call run_ga / run_ma and print results
