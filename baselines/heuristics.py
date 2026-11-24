@@ -78,8 +78,8 @@ def run_all_baselines(tasks, servers, time_ref=1.0, cost_ref=1.0, alpha=0.5, see
     for name, run in runners.items():
         start = time.perf_counter()
         alloc = run()
-        runtime = time.perf_counter() - start
         fit = fitness(tasks, servers, alloc, time_ref, cost_ref, alpha)
+        runtime = time.perf_counter() - start
         results[name] = {"best_allocation": alloc, "best_fitness": fit,
                          "history": [fit], "runtime": runtime}
     return results
