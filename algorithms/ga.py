@@ -1,8 +1,7 @@
 import random
 import time
 from dataclasses import dataclass
-from environment.simulator import generate_tasks, get_servers, simulate
-from operators import random_individual, tournament_selection, crossover, mutate, repair
+from .operators import random_individual, tournament_selection, crossover, mutate, repair
 from environment import fitness
 
 @dataclass
