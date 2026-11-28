@@ -1,1 +1,205 @@
 """Read results/*.csv and produce: convergence curves, cost/makespan bars, utilization, runtime, GA-vs-MA."""
+
+from pathlib import Path
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import pandas as pd
+
+from experiments.config import RESULTS_DIR
+
+
+ALG_ORDER = ["random", "round_robin", "min_cost", "min_time", "least_loaded", "GA", "MA"]
+
+
+def _ordered_algs(algs):
+    present = set(algs)
+    ordered = [a for a in ALG_ORDER if a in present]
+    extras = sorted(present - set(ordered))
+    return ordered + extras
+
+
+def plot_convergence_curves(history_df: pd.DataFrame, out_dir: Path, alpha: float = 0.5):
+    sub = history_df[(history_df["alpha"] == alpha) & (history_df["algorithm"].isin(["GA", "MA"]))]
+    task_sizes = sorted(sub["task_count"].unique())
+    if not task_sizes:
+        return None
+
+    ncols = min(2, len(task_sizes))
+    nrows = (len(task_sizes) + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(6 * ncols, 4 * nrows), squeeze=False)
+
+    for ax, tc in zip(axes.flat, task_sizes):
+        df_tc = sub[sub["task_count"] == tc]
+        for alg, color in (("GA", "#1f77b4"), ("MA", "#d62728")):
+            stats = df_tc[df_tc["algorithm"] == alg].groupby("generation")["fitness"].agg(["mean", "std"]).reset_index()
+            if stats.empty:
+                continue
+            gens = stats["generation"]
+            mean = stats["mean"]
+            std = stats["std"].fillna(0.0)
+            ax.plot(gens, mean, label=alg, color=color, linewidth=2)
+            ax.fill_between(gens, mean - std, mean + std, color=color, alpha=0.15)
+        ax.set_title(f"{tc} Tasks (alpha={alpha})")
+        ax.set_xlabel("Generation")
+        ax.set_ylabel("Best Fitness (lower is better)")
+        ax.grid(alpha=0.3)
+        ax.legend()
+
+    for ax in axes.flat[len(task_sizes):]:
+        ax.set_visible(False)
+
+    fig.suptitle("GA vs MA Convergence Curves", fontsize=14)
+    fig.tight_layout()
+    out_path = out_dir / "convergence_curves.png"
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def plot_cost_makespan_bars(perf_df: pd.DataFrame, out_dir: Path, alpha: float = 0.5):
+    sub = perf_df[perf_df["alpha"] == alpha]
+    algs = _ordered_algs(sub["algorithm"].unique())
+    task_sizes = sorted(sub["task_count"].unique())
+
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    for ax, metric, title in (
+        (axes[0], "makespan", "Mean Makespan (lower is better)"),
+        (axes[1], "total_cost", "Mean Total Cost (lower is better)"),
+    ):
+        piv = sub.groupby(["task_count", "algorithm"])[metric].mean().unstack().reindex(index=task_sizes, columns=algs)
+        piv.plot(kind="bar", ax=ax, width=0.8)
+        ax.set_title(f"{title} (alpha={alpha})")
+        ax.set_xlabel("Task Count")
+        ax.set_ylabel(metric.replace("_", " ").title())
+        ax.tick_params(axis="x", rotation=0)
+        ax.grid(axis="y", alpha=0.3)
+        ax.legend(fontsize=8)
+
+    fig.tight_layout()
+    out_path = out_dir / "cost_makespan_bars.png"
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def plot_utilization(perf_df: pd.DataFrame, out_dir: Path, alpha: float = 0.5):
+    sub = perf_df[perf_df["alpha"] == alpha]
+    algs = _ordered_algs(sub["algorithm"].unique())
+    task_sizes = sorted(sub["task_count"].unique())
+
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    for ax, metric, title in (
+        (axes[0], "cpu_utilization", "Mean CPU Utilization (%)"),
+        (axes[1], "ram_utilization", "Mean RAM Utilization (%)"),
+    ):
+        piv = sub.groupby(["task_count", "algorithm"])[metric].mean().unstack().reindex(index=task_sizes, columns=algs)
+        piv.plot(kind="bar", ax=ax, width=0.8)
+        ax.set_title(f"{title} (alpha={alpha})")
+        ax.set_xlabel("Task Count")
+        ax.set_ylabel("Utilization (%)")
+        ax.set_ylim(0, 105)
+        ax.tick_params(axis="x", rotation=0)
+        ax.grid(axis="y", alpha=0.3)
+        ax.legend(fontsize=8)
+
+    fig.tight_layout()
+    out_path = out_dir / "utilization.png"
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def plot_runtime(perf_df: pd.DataFrame, out_dir: Path):
+    algs = _ordered_algs(perf_df["algorithm"].unique())
+    task_sizes = sorted(perf_df["task_count"].unique())
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+    for alg in algs:
+        means = perf_df[perf_df["algorithm"] == alg].groupby("task_count")["runtime"].mean().reindex(task_sizes)
+        ax.plot(task_sizes, means, marker="o", label=alg, linewidth=2)
+
+    ax.set_title("Mean Runtime vs Task Count")
+    ax.set_xlabel("Task Count")
+    ax.set_ylabel("Runtime (seconds, log scale)")
+    ax.set_yscale("log")
+    ax.grid(alpha=0.3, which="both")
+    ax.legend()
+    fig.tight_layout()
+    out_path = out_dir / "runtime.png"
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def plot_ga_vs_ma(perf_df: pd.DataFrame, out_dir: Path):
+    modes = (
+        sorted(perf_df["budget_mode"].unique())
+        if "budget_mode" in perf_df.columns
+        else ["default"]
+    )
+    sub_all = perf_df[perf_df["algorithm"].isin(["GA", "MA"])]
+    alphas = sorted(sub_all["alpha"].unique())
+    task_sizes = sorted(sub_all["task_count"].unique())
+
+    fig, axes = plt.subplots(
+        len(modes), len(alphas),
+        figsize=(5 * len(alphas), 4.2 * len(modes)),
+        squeeze=False,
+    )
+    for r_idx, mode in enumerate(modes):
+        sub_mode = sub_all if mode == "default" else sub_all[sub_all["budget_mode"] == mode]
+        for c_idx, alpha in enumerate(alphas):
+            ax = axes[r_idx][c_idx]
+            piv = (
+                sub_mode[sub_mode["alpha"] == alpha]
+                .groupby(["task_count", "algorithm"])["fitness"]
+                .mean()
+                .unstack()
+                .reindex(index=task_sizes, columns=["GA", "MA"])
+            )
+            piv.plot(kind="bar", ax=ax, color=["#1f77b4", "#d62728"], width=0.7)
+            ax.set_title(f"{mode}: GA vs MA (alpha={alpha})")
+            ax.set_xlabel("Task Count")
+            ax.set_ylabel("Fitness (lower is better)")
+            ax.tick_params(axis="x", rotation=0)
+            ax.grid(axis="y", alpha=0.3)
+
+    fig.tight_layout()
+    out_path = out_dir / "ga_vs_ma.png"
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+    return out_path
+
+
+def generate_all_plots(results_dir=RESULTS_DIR) -> list[Path]:
+    results_dir = Path(results_dir)
+    perf_file = results_dir / "performance_results.csv"
+    hist_file = results_dir / "convergence_history.csv"
+    if not perf_file.exists() or not hist_file.exists():
+        raise FileNotFoundError("Missing performance_results.csv or convergence_history.csv. Run experiments first.")
+
+    perf_df = pd.read_csv(perf_file)
+    hist_df = pd.read_csv(hist_file)
+
+    perf_eq = perf_df[perf_df["budget_mode"] == "equal_evaluations"] if "budget_mode" in perf_df.columns else perf_df
+    hist_eq = hist_df[hist_df["budget_mode"] == "equal_evaluations"] if "budget_mode" in hist_df.columns else hist_df
+
+    out_dir = results_dir / "plots"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    paths = [
+        plot_convergence_curves(hist_eq, out_dir),
+        plot_cost_makespan_bars(perf_eq, out_dir),
+        plot_utilization(perf_eq, out_dir),
+        plot_runtime(perf_eq, out_dir),
+        plot_ga_vs_ma(perf_df, out_dir),
+    ]
+    paths = [p for p in paths if p is not None]
+    for p in paths:
+        print(f"Saved plot: {p}")
+    return paths
+
+
+if __name__ == "__main__":
+    generate_all_plots()
