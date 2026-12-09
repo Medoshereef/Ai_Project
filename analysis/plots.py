@@ -4,6 +4,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 from experiments.config import RESULTS_DIR
@@ -19,11 +20,39 @@ def _ordered_algs(algs):
     return ordered + extras
 
 
-def plot_convergence_curves(history_df: pd.DataFrame, out_dir: Path, alpha: float = 0.5):
+def history_on_eval_grid(history: np.ndarray, total_evals: float, initial_evals: float, grid: np.ndarray) -> np.ndarray:
+    """Map one run's per-generation best-fitness history onto an evaluations axis.
+
+    `history[0]` is the state after the initial population (`initial_evals` evaluations) and
+    `history[-1]` the state when the run stopped (`total_evals`). Generations are spread
+    linearly in between, which is accurate for GA (a fixed number of evaluations per
+    generation) and a close approximation for MA. Values are held flat past the end.
+    """
+    history = np.asarray(history, dtype=float)
+    if len(history) == 1:
+        return np.full(len(grid), history[0])
+    x = np.linspace(initial_evals, total_evals, len(history))
+    return np.interp(grid, x, history)
+
+
+def plot_convergence_curves(history_df: pd.DataFrame, out_dir: Path, alpha: float = 0.5,
+                            perf_df: pd.DataFrame | None = None, initial_evals: int = 40):
+    """Mean best-so-far fitness (+/- 1 std over seeds) versus fitness evaluations used.
+
+    GA and MA stop after a different number of generations for the same evaluation budget, so
+    plotting by generation compares unequal amounts of work and averages fewer seeds at the tail.
+    With `perf_df` (needs an `evaluations` column) every run is rescaled to evaluations; without
+    it the plot falls back to the generation axis.
+    """
     sub = history_df[(history_df["alpha"] == alpha) & (history_df["algorithm"].isin(["GA", "MA"]))]
     task_sizes = sorted(sub["task_count"].unique())
     if not task_sizes:
         return None
+
+    use_evals = perf_df is not None and "evaluations" in perf_df.columns
+    totals = {}
+    if use_evals:
+        totals = perf_df.set_index(["task_count", "alpha", "seed", "algorithm"])["evaluations"].to_dict()
 
     ncols = min(2, len(task_sizes))
     nrows = (len(task_sizes) + ncols - 1) // ncols
@@ -32,16 +61,30 @@ def plot_convergence_curves(history_df: pd.DataFrame, out_dir: Path, alpha: floa
     for ax, tc in zip(axes.flat, task_sizes):
         df_tc = sub[sub["task_count"] == tc]
         for alg, color in (("GA", "#1f77b4"), ("MA", "#d62728")):
-            stats = df_tc[df_tc["algorithm"] == alg].groupby("generation")["fitness"].agg(["mean", "std"]).reset_index()
-            if stats.empty:
+            runs = df_tc[df_tc["algorithm"] == alg]
+            if runs.empty:
                 continue
-            gens = stats["generation"]
-            mean = stats["mean"]
-            std = stats["std"].fillna(0.0)
-            ax.plot(gens, mean, label=alg, color=color, linewidth=2)
-            ax.fill_between(gens, mean - std, mean + std, color=color, alpha=0.15)
+            if use_evals:
+                curves = []
+                run_totals = []
+                for seed, g in runs.groupby("seed"):
+                    total = totals.get((tc, alpha, seed, alg))
+                    if total is None:
+                        continue
+                    run_totals.append(total)
+                    curves.append((g.sort_values("generation")["fitness"].to_numpy(), total))
+                if not curves:
+                    continue
+                grid = np.linspace(initial_evals, min(run_totals), 200)   # range every seed covers
+                mat = np.vstack([history_on_eval_grid(h, t, initial_evals, grid) for h, t in curves])
+                x, mean, std = grid, mat.mean(axis=0), mat.std(axis=0, ddof=1) if len(mat) > 1 else np.zeros(len(grid))
+            else:
+                stats = runs.groupby("generation")["fitness"].agg(["mean", "std"]).reset_index()
+                x, mean, std = stats["generation"], stats["mean"], stats["std"].fillna(0.0)
+            ax.plot(x, mean, label=alg, color=color, linewidth=2)
+            ax.fill_between(x, mean - std, mean + std, color=color, alpha=0.15)
         ax.set_title(f"{tc} Tasks (alpha={alpha})")
-        ax.set_xlabel("Generation")
+        ax.set_xlabel("Fitness evaluations" if use_evals else "Generation")
         ax.set_ylabel("Best Fitness (lower is better)")
         ax.grid(alpha=0.3)
         ax.legend()
@@ -189,7 +232,7 @@ def generate_all_plots(results_dir=RESULTS_DIR) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     paths = [
-        plot_convergence_curves(hist_eq, out_dir),
+        plot_convergence_curves(hist_eq, out_dir, perf_df=perf_eq),
         plot_cost_makespan_bars(perf_eq, out_dir),
         plot_utilization(perf_eq, out_dir),
         plot_runtime(perf_eq, out_dir),

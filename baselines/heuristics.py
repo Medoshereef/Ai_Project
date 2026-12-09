@@ -3,7 +3,8 @@ from heapq import heappop, heappush
 import random
 import time
 
-from environment import execution_cost, execution_time, fitness, get_feasible_servers
+from environment import (execution_cost, execution_time, fitness, get_feasible_servers,
+                         simulate_server_metrics)
 
 
 def _earliest_start(task, server, heap, used_cpu, used_ram, current_time):
@@ -126,32 +127,37 @@ def greedy_min_time(tasks, servers):
 
 
 def least_loaded(tasks, servers):
-    """LPT-style balanced greedy: largest-workload tasks first onto earliest-finish server."""
+    """LPT-style balanced greedy: largest-workload tasks first onto the least-loaded server.
+
+    fitness()/simulate() always run a server's tasks in task-index order, so each
+    candidate placement is scored by re-simulating that server's tasks in index
+    order. The heuristic therefore optimises the same schedule that gets evaluated.
+    """
     order = sorted(
         range(len(tasks)),
         key=lambda i: (tasks[i].workload, tasks[i].cpu_required, tasks[i].ram_required),
         reverse=True,
     )
+    assigned = [[] for _ in servers]          # task indices per server, kept sorted
+    allocation = [-1] * len(tasks)
 
-    def choose(task, feasible, state):
-        return min(
-            feasible,
-            key=lambda i: (
-                _earliest_start(
-                    task,
-                    servers[i],
-                    state["heaps"][i],
-                    state["used_cpu"][i],
-                    state["used_ram"][i],
-                    state["now"][i],
-                )
-                + execution_time(task, servers[i]),
-                execution_cost(task, servers[i]),
-                i,
-            ),
-        )
+    for idx in order:
+        task = tasks[idx]
+        feasible = get_feasible_servers(task, servers)
+        if not feasible:
+            continue
 
-    return _build(tasks, servers, choose, task_order=order)
+        def score(s):
+            trial = sorted(assigned[s] + [idx])            # evaluator order
+            makespan, _ = simulate_server_metrics([tasks[k] for k in trial], servers[s])
+            return (makespan, execution_cost(task, servers[s]), s)
+
+        best = min(feasible, key=score)
+        assigned[best].append(idx)
+        assigned[best].sort()
+        allocation[idx] = best
+
+    return allocation
 
 
 def run_all_baselines(tasks, servers, time_ref=1.0, cost_ref=1.0, alpha=0.5, seed=None) -> dict:

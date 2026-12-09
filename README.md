@@ -29,7 +29,7 @@ pytest
 ## Team workflow
 - One branch per feature: `git checkout -b feature/ga`, then open a Pull Request into `main`.
 - Never commit directly to `main`.
-- Every algorithm returns `{'best_allocation','best_fitness','history','runtime'}`.
+- Every algorithm returns `{'best_allocation','best_fitness','history','runtime','evaluations'}`.
 
 ## Suggested task split (6 people)
 | Member | Task |

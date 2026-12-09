@@ -1,6 +1,7 @@
 """Statistical analysis for cloud resource allocation experiments."""
 
 from pathlib import Path
+import numpy as np
 import pandas as pd
 from scipy.stats import wilcoxon
 
@@ -35,6 +36,41 @@ def _paired_wilcoxon(x: pd.Series, y: pd.Series) -> tuple[float, float, int, int
         return 0.0, 1.0, x_better, ties, y_better
     stat, p_val = wilcoxon(non_zero, alternative="two-sided")
     return float(stat), float(p_val), x_better, ties, y_better
+
+
+def holm_adjust(p_values) -> np.ndarray:
+    """Holm-Bonferroni adjusted p-values (controls the family-wise error rate)."""
+    p = np.asarray(p_values, dtype=float)
+    m = len(p)
+    if m == 0:
+        return p
+    order = np.argsort(p)
+    adjusted = np.empty(m)
+    running = 0.0
+    for rank, idx in enumerate(order):
+        running = max(running, min(1.0, (m - rank) * p[idx]))
+        adjusted[idx] = running
+    return adjusted
+
+
+def _add_multiple_comparison_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Flag pooled rows as exploratory and Holm-correct the per-scope rows.
+
+    Per-scope tests (one per task_count x alpha) form one family for each
+    (budget_mode, comparison, metric), so their p-values are corrected together.
+    The pooled "overall" test mixes differences from different task counts and alphas
+    (and its pairs are not independent), so it is reported as exploratory and left uncorrected.
+    """
+    if df.empty:
+        return df
+    df = df.copy()
+    pooled = df["scope"] == "overall"
+    df["test_type"] = np.where(pooled, "pooled_exploratory", "per_scope")
+    df["p_value_holm"] = np.nan
+    for _, idx in df[~pooled].groupby(["budget_mode", "comparison", "metric"]).groups.items():
+        df.loc[idx, "p_value_holm"] = holm_adjust(df.loc[idx, "p_value"])
+    df["significant_holm_0.05"] = df["p_value_holm"] < 0.05   # False for pooled rows (NaN)
+    return df
 
 
 def compute_wilcoxon_tests(data: pd.DataFrame) -> pd.DataFrame:
@@ -110,7 +146,7 @@ def compute_wilcoxon_tests(data: pd.DataFrame) -> pd.DataFrame:
                         "significant_0.05": p_val < 0.05,
                     })
 
-    return pd.DataFrame(rows)
+    return _add_multiple_comparison_columns(pd.DataFrame(rows))
 
 
 def analyze_results(results_dir=RESULTS_DIR):
@@ -167,11 +203,23 @@ def analyze_results(results_dir=RESULTS_DIR):
     print(f"Wilcoxon tests saved to: {wilcoxon_file}")
     overall = wilcoxon_df[wilcoxon_df["scope"] == "overall"]
     for mode, grp in overall.groupby("budget_mode"):
-        print(f"\nOverall Wilcoxon Signed-Rank Tests ({mode}):")
+        print(f"\nPooled Wilcoxon Signed-Rank Tests ({mode}) - exploratory, uncorrected:")
         print(
             grp[["comparison", "metric", "n_pairs", "a_better", "ties", "b_better", "p_value", "significant_0.05"]]
             .to_string(index=False)
         )
+
+    per_scope = wilcoxon_df[wilcoxon_df["test_type"] == "per_scope"]
+    if not per_scope.empty:
+        counts = (
+            per_scope.groupby(["budget_mode", "comparison", "metric"])
+            .agg(tests=("p_value", "size"),
+                 significant_raw=("significant_0.05", "sum"),
+                 significant_holm=("significant_holm_0.05", "sum"))
+            .reset_index()
+        )
+        print("\nPer-scope tests (task_count x alpha): significant at 0.05, raw vs Holm-corrected:")
+        print(counts.to_string(index=False))
 
     return summary, wilcoxon_df
 
