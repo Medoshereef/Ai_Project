@@ -205,7 +205,7 @@ def main():
             servers = get_servers()
 
             # Run baselines once per (task_count, seed) and cache allocations + references.
-            cached_baselines = run_all_baselines(tasks, servers, seed=seed)
+            cached_baselines = run_all_baselines(tasks, servers)
 
             time_ref = max(
                 simulate(
@@ -228,7 +228,7 @@ def main():
             for alpha in ALPHAS:
                 jobs.append((task_count, seed, alpha, tasks, servers, time_ref, cost_ref, cached_baselines))
 
-    runs_per_combo = (len(cached_baselines) + 2 if jobs else 7) + 2
+    runs_per_combo = (len(cached_baselines) + 2 if jobs else 4) + 2
     total_experiments = len(jobs) * runs_per_combo
     completed = 0
 

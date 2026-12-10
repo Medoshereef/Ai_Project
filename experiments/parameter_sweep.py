@@ -100,7 +100,7 @@ def run_parameter_sweep(results_dir=RESULTS_DIR) -> pd.DataFrame:
         for seed in SWEEP_SEEDS:
             tasks = generate_tasks(task_count, seed=seed)
             servers = get_servers()
-            baselines = run_all_baselines(tasks, servers, seed=seed)
+            baselines = run_all_baselines(tasks, servers)
             time_ref = max(simulate(tasks, servers, baselines["min_time"]["best_allocation"])["makespan"], 1e-9)
             cost_ref = max(simulate(tasks, servers, baselines["min_cost"]["best_allocation"])["total_cost"], 1e-9)
 

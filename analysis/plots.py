@@ -10,7 +10,7 @@ import pandas as pd
 from experiments.config import RESULTS_DIR
 
 
-ALG_ORDER = ["random", "round_robin", "min_cost", "min_time", "least_loaded", "GA", "MA"]
+ALG_ORDER = ["min_cost", "min_time", "GA", "MA"]
 
 
 def _ordered_algs(algs):

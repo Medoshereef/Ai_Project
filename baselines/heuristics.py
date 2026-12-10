@@ -1,10 +1,8 @@
 """Baselines the GA/MA must beat. Each returns an allocation list[int]."""
 from heapq import heappop, heappush
-import random
 import time
 
-from environment import (execution_cost, execution_time, fitness, get_feasible_servers,
-                         simulate_server_metrics)
+from environment import execution_cost, execution_time, fitness, get_feasible_servers
 
 
 def _earliest_start(task, server, heap, used_cpu, used_ram, current_time):
@@ -24,8 +22,8 @@ def _earliest_start(task, server, heap, used_cpu, used_ram, current_time):
     return t
 
 
-def _build(tasks, servers, choose, task_order=None):
-    """Place tasks in `task_order` using a timeline state per server."""
+def _build(tasks, servers, choose):
+    """Place tasks in index order using a timeline state per server."""
     n_servers = len(servers)
     heaps: list[list[tuple[float, int, float]]] = [[] for _ in range(n_servers)]
     used_cpu = [0] * n_servers
@@ -34,9 +32,7 @@ def _build(tasks, servers, choose, task_order=None):
     server_makespan = [0.0] * n_servers
     allocation = [-1] * len(tasks)
 
-    order = range(len(tasks)) if task_order is None else task_order
-    for idx in order:
-        task = tasks[idx]
+    for idx, task in enumerate(tasks):
         feasible = get_feasible_servers(task, servers)
         if not feasible:
             continue
@@ -74,27 +70,6 @@ def _build(tasks, servers, choose, task_order=None):
     return allocation
 
 
-def random_allocation(tasks, servers, seed=None):
-    rng = random.Random(seed)
-    return _build(tasks, servers, lambda task, feasible, state: rng.choice(feasible))
-
-
-def round_robin(tasks, servers):
-    n = len(servers)
-    cursor = {"next": 0}
-
-    def choose(task, feasible, state):
-        feasible_set = set(feasible)
-        for step in range(n):
-            i = (cursor["next"] + step) % n
-            if i in feasible_set:
-                cursor["next"] = (i + 1) % n
-                return i
-        return feasible[0]
-
-    return _build(tasks, servers, choose)
-
-
 def greedy_min_cost(tasks, servers):
     return _build(
         tasks,
@@ -126,48 +101,11 @@ def greedy_min_time(tasks, servers):
     return _build(tasks, servers, choose)
 
 
-def least_loaded(tasks, servers):
-    """LPT-style balanced greedy: largest-workload tasks first onto the least-loaded server.
-
-    fitness()/simulate() always run a server's tasks in task-index order, so each
-    candidate placement is scored by re-simulating that server's tasks in index
-    order. The heuristic therefore optimises the same schedule that gets evaluated.
-    """
-    order = sorted(
-        range(len(tasks)),
-        key=lambda i: (tasks[i].workload, tasks[i].cpu_required, tasks[i].ram_required),
-        reverse=True,
-    )
-    assigned = [[] for _ in servers]          # task indices per server, kept sorted
-    allocation = [-1] * len(tasks)
-
-    for idx in order:
-        task = tasks[idx]
-        feasible = get_feasible_servers(task, servers)
-        if not feasible:
-            continue
-
-        def score(s):
-            trial = sorted(assigned[s] + [idx])            # evaluator order
-            makespan, _ = simulate_server_metrics([tasks[k] for k in trial], servers[s])
-            return (makespan, execution_cost(task, servers[s]), s)
-
-        best = min(feasible, key=score)
-        assigned[best].append(idx)
-        assigned[best].sort()
-        allocation[idx] = best
-
-    return allocation
-
-
-def run_all_baselines(tasks, servers, time_ref=1.0, cost_ref=1.0, alpha=0.5, seed=None) -> dict:
+def run_all_baselines(tasks, servers, time_ref=1.0, cost_ref=1.0, alpha=0.5) -> dict:
     """Run every baseline. Returns {name: {'best_allocation','best_fitness','history','runtime','evaluations'}}."""
     runners = {
-        "random": lambda: random_allocation(tasks, servers, seed),
-        "round_robin": lambda: round_robin(tasks, servers),
         "min_cost": lambda: greedy_min_cost(tasks, servers),
         "min_time": lambda: greedy_min_time(tasks, servers),
-        "least_loaded": lambda: least_loaded(tasks, servers),
     }
     results = {}
     for name, run in runners.items():

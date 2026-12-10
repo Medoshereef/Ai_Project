@@ -31,7 +31,7 @@ def tiny_budgets(monkeypatch):
 
 def _job(task_count, seed, alpha):
     tasks, servers = generate_tasks(task_count, seed=seed), get_servers()
-    baselines = run_all_baselines(tasks, servers, seed=seed)
+    baselines = run_all_baselines(tasks, servers)
     time_ref = simulate(tasks, servers, baselines["min_time"]["best_allocation"])["makespan"]
     cost_ref = simulate(tasks, servers, baselines["min_cost"]["best_allocation"])["total_cost"]
     return (task_count, seed, alpha, tasks, servers, time_ref, cost_ref, baselines)
@@ -53,7 +53,7 @@ def results_dir(tiny_budgets, tmp_path):
 
 def test_evaluate_solution_reports_all_metrics():
     tasks, servers = generate_tasks(15, seed=0), get_servers()
-    res = run_all_baselines(tasks, servers, seed=0)["min_time"]
+    res = run_all_baselines(tasks, servers)["min_time"]
     metrics = runner.evaluate_solution(tasks, servers, res)
     assert set(metrics) == {
         "makespan", "total_cost", "avg_completion_time", "avg_waiting_time",
@@ -67,7 +67,7 @@ def test_evaluate_solution_reports_all_metrics():
 
 def test_run_combo_rows(tiny_budgets):
     perf, hist = runner._run_combo(_job(20, 0, 0.5))
-    assert len(perf) == 9                                    # 5 baselines + GA/MA, then GA/MA again
+    assert len(perf) == 6                                    # 2 baselines + GA/MA, then GA/MA again
     assert {r["budget_mode"] for r in perf} == {"equal_evaluations", "equal_runtime"}
     assert all(PERF_COLUMNS <= set(r) for r in perf)
     assert all(math.isfinite(r["fitness"]) and r["unallocated"] == 0 for r in perf)
@@ -95,7 +95,7 @@ def test_analyze_results_writes_summary_and_tests(results_dir):
     assert (results_dir / "statistical_summary.csv").exists()
     assert (results_dir / "wilcoxon_tests.csv").exists()
     assert {"fitness_mean", "fitness_std", "fitness_median"} <= set(summary.columns)
-    assert {"MA_vs_GA", "MA_vs_min_time", "MA_vs_least_loaded"} == set(wilcoxon_df["comparison"])
+    assert {"MA_vs_GA", "MA_vs_min_time"} == set(wilcoxon_df["comparison"])
     assert (wilcoxon_df["scope"] == "overall").any()
     assert wilcoxon_df["p_value"].between(0, 1).all()
 

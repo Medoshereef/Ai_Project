@@ -142,13 +142,12 @@ class TestOperatorsAndLocalSearch(unittest.TestCase):
 class TestBaselinesAndAlgorithms(unittest.TestCase):
     def test_baselines_non_redundant_and_feasible(self):
         tasks, servers = generate_tasks(40, seed=2), get_servers()
-        res = run_all_baselines(tasks, servers, time_ref=20.0, cost_ref=10.0, alpha=0.5, seed=2)
-        self.assertEqual(set(res.keys()), {"random", "round_robin", "min_cost", "min_time", "least_loaded"})
+        res = run_all_baselines(tasks, servers, time_ref=20.0, cost_ref=10.0, alpha=0.5)
+        self.assertEqual(set(res.keys()), {"min_cost", "min_time"})
         for name, item in res.items():
             self.assertTrue(validate_allocation(tasks, servers, item["best_allocation"]), msg=name)
             self.assertEqual(item["best_allocation"].count(-1), 0, msg=name)
         self.assertNotEqual(res["min_cost"]["best_allocation"], res["min_time"]["best_allocation"])
-        self.assertNotEqual(res["min_cost"]["best_allocation"], res["least_loaded"]["best_allocation"])
 
     def test_ga_and_ma_equal_budget_and_history(self):
         tasks, servers = generate_tasks(30, seed=5), get_servers()

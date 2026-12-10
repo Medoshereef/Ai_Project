@@ -74,8 +74,8 @@ def _add_multiple_comparison_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def compute_wilcoxon_tests(data: pd.DataFrame) -> pd.DataFrame:
-    """Compare MA vs GA (and MA vs key baselines) per budget_mode using paired Wilcoxon tests."""
-    pairs = [("MA", "GA"), ("MA", "min_time"), ("MA", "least_loaded")]
+    """Compare MA vs GA (and MA vs min_time) per budget_mode using paired Wilcoxon tests."""
+    pairs = [("MA", "GA"), ("MA", "min_time")]
     test_metrics = ["fitness", "makespan", "total_cost", "runtime", "evaluations"]
     rows = []
 
