@@ -108,8 +108,8 @@ def test_analyze_results_requires_input(tmp_path):
 def test_generate_all_plots_creates_figures(results_dir):
     paths = generate_all_plots(results_dir)
     assert {p.name for p in paths} == {
-        "convergence_curves.png", "cost_makespan_bars.png", "utilization.png",
-        "runtime.png", "ga_vs_ma.png",
+        "convergence_curves.png", "ga_convergence.png", "ma_convergence.png",
+        "cost_makespan_bars.png", "utilization.png", "runtime.png", "ga_vs_ma.png",
     }
     assert all(p.exists() and p.stat().st_size > 0 for p in paths)
 
@@ -126,7 +126,11 @@ def test_parameter_sweep_runs(monkeypatch, tmp_path):
     df = sweep.run_parameter_sweep(tmp_path)
     assert (tmp_path / "parameter_sweep.csv").exists()
     assert set(df["algorithm"]) == {"GA", "MA"}
-    assert len(df) == 18                                     # 9 GA + 9 MA variants
+    expected_ga = len(sweep._variants("GA"))
+    expected_ma = len(sweep._variants("MA"))
+    assert (df["algorithm"] == "GA").sum() == expected_ga
+    assert (df["algorithm"] == "MA").sum() == expected_ma
+    assert len(df) == expected_ga + expected_ma              # one task size, one seed
     assert df["fitness"].map(math.isfinite).all()
 
 
