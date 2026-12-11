@@ -119,11 +119,18 @@ def _incremental_hill_climb(
                 if not (can_run(tasks[i], servers[s2]) and can_run(tasks[j], servers[s1])):
                     continue
 
-                mk1, c1 = simulate_server_metrics(
-                    [tasks[j] if k == i else tasks[k] for k in range(n_tasks) if current[k] == s1],
-                    servers[s1],
-                )
-                list2 = [tasks[i] if k == j else tasks[k] for k in range(n_tasks) if current[k] == s2]
+                # Rebuild each server's task list in task-index order after the swap.
+                # Replacing task i with task j in its old list position changes the
+                # simulator's FIFO order and can make the incremental score incorrect.
+                list1 = [
+                    tasks[k] for k in range(n_tasks)
+                    if (current[k] == s1 and k != i) or k == j
+                ]
+                list2 = [
+                    tasks[k] for k in range(n_tasks)
+                    if (current[k] == s2 and k != j) or k == i
+                ]
+                mk1, c1 = simulate_server_metrics(list1, servers[s1])
                 if try_pair(s1, mk1, c1, s2, list2):
                     current[i], current[j] = s2, s1
                     improved = True

@@ -1,28 +1,49 @@
-# Design & Methodology Notes
+# Design and Methodology Notes
 
-## 1. Timeline Concurrency Capacity Model (`environment/simulator.py`)
-- Each `Server` executes tasks concurrently up to `server.cpu_capacity` and `server.ram_capacity`.
-- Tasks assigned to a server run in task order on an event-driven timeline (`heapq` min-heap of `(finish_time, cpu_required, ram_required)`): if free CPU or RAM is insufficient, the server advances time to the earliest finishing task(s) and releases their resources.
-- `validate_allocation` checks structural validity and per-task server compatibility (`can_run(task, server)`), allowing 100% of generated tasks (`20..200`) to be allocated.
-- `cpu_utilization` and `ram_utilization` measure time-averaged cluster utilization over `makespan` (bounded in `[0%, 100%]`).
+## Workload and server model
 
-## 2. Objective & Normalization (`environment/simulator.py::fitness`)
-- Primary objective: `alpha * (makespan / time_ref) + (1 - alpha) * (total_cost / cost_ref)`.
-- Unallocated tasks (`-1`) incur a **linear** per-task penalty (`1.0 + alpha * max_time / time_ref + (1 - alpha) * max_cost / cost_ref` summed per unallocated task).
-- `time_ref` and `cost_ref` are computed from fully-allocated `min_time` and `min_cost` baseline schedules per `(task_count, seed)`.
+- `generate_tasks(n, seed)` creates reproducible independent tasks. CPU demand is sampled from 1, 2, 4, or 8 cores; RAM from 1, 2, 4, 8, or 16 GB; and workload from 500 to 20,000 work units.
+- `get_servers()` returns five heterogeneous server types. Their CPU capacities are 2, 4, 8, 12, and 16 cores; RAM capacities are 4, 8, 16, 24, and 32 GB; processing speeds and per-second prices increase with capacity.
+- The largest server fits every generated task. The environment is synthetic and deterministic for a fixed seed; it is not a trace from a production cloud.
 
-## 3. Fair GA vs MA Comparison & Deliverables
-- Both `run_ga` and `run_ma` share a strict `max_evaluations` budget (`EVALUATION_BUDGET = 6000` in `experiments/run_experiments.py`), with incremental 2-server delta evaluations inside `hill_climb` accounted against the budget.
-- Baselines (`baselines/heuristics.py`): `random`, `round_robin`, `min_cost`, `min_time`, and `least_loaded` (LPT-style balanced greedy: tasks are placed largest-first, and each candidate placement is scored by re-simulating that server's tasks in task-index order, the same order `fitness()` uses).
-- Statistical analysis (`experiments/statistical_analysis.py`): computes `mean`, `std`, `median` across 10 seeds (`0..9`) and runs paired two-sided Wilcoxon signed-rank tests (`results/wilcoxon_tests.csv`). Per-scope tests (one per task count x alpha) are Holm-corrected within each (budget mode, comparison, metric) group (`p_value_holm`, `significant_holm_0.05`). The pooled "overall" rows (`test_type = pooled_exploratory`) mix task counts and alphas and are not independent, so they are exploratory and uncorrected.
-- Plots & sweeps: `analysis/plots.py` writes figures to `results/plots/` (convergence curves use fitness evaluations on the x-axis, so GA and MA are compared at equal work and every seed is present at every point); `experiments/parameter_sweep.py` writes `results/parameter_sweep.csv`.
+## State encoding and simulation
 
-## 4. Known Limitations (state these in the report)
-- **Task order is fixed to task index.** An allocation only says *which* server runs each task; `fitness()` and `simulate()` always run a server's tasks in index order with a first-in-first-out queue, so order is not something the GA/MA can optimise and a large early task can block smaller ones behind it. Any heuristic must score placements in this same order (see `least_loaded`).
-- **Cost ignores concurrency.** Cost is the sum of each task's own runtime times its server's rate, so it depends only on which server each task uses, not on overlap or task order.
-- **Alpha = 0 is trivial.** The cost-only optimum is every task on its cheapest feasible server, which is exactly the `min_cost` baseline (fitness 1.0 by construction, since `cost_ref` comes from that baseline). In the saved results MA reached 1.0000 in every run and GA averaged 1.0043 (max 1.0189), so alpha = 0 rows say little about GA vs MA. Treat alpha = 0.5 and 1.0 as the informative settings.
-- **References are heuristic, not bounds.** `time_ref` and `cost_ref` come from the `min_time` and `min_cost` baselines, so fitness can fall below 1 (alpha = 1 averages about 0.9). Compare fitness only within the same (task count, seed, alpha).
-- **Equal evaluations is not equal compute.** `hill_climb` re-simulates only two servers per move but counts each move as one evaluation. In the saved equal-evaluations runs MA used about 80% of GA's wall-clock time (0.79-0.84 across task counts), so this budget is, if anything, conservative for MA; report runtimes next to fitness.
-- **Equal runtime is machine-dependent.** The wall-clock budgets (`TIME_BUDGET_BY_SIZE`, 0.14-1.05 s) were run in parallel worker processes, so results vary with hardware and load and cannot be reproduced exactly. In the saved runs MA completed about 1.35-1.39x as many counted evaluations as GA in the same time. Use `equal_evaluations` as the primary comparison and `equal_runtime` as supporting evidence only.
-- **Convergence history is per generation.** Histories store one value per generation, so the evaluations axis in the convergence plot spreads generations evenly between the initial population and the final count: exact for GA, approximate for MA.
-- **Small sample.** 10 seeds per scope: the smallest possible two-sided Wilcoxon p-value is about 0.002, and 120 pooled pairs share the same 10 task sets per size, so they are not independent.
+- A chromosome is an integer list of length `n_tasks`. Gene `i` is the index of the server assigned to task `i`. `-1` is reserved for unallocated tasks.
+- Every assigned task must fit its server's individual CPU and RAM capacity. Several tasks may overlap when the server has enough remaining capacity.
+- Tasks are submitted in task-index order. Each server starts a task immediately when its CPU and RAM allow it; otherwise, it waits for the earliest running task to finish and release resources. Reordering, migration, failures, deadlines, networking, energy use, and dynamic arrivals are outside the model.
+- The simulator uses an event queue, so task duration and cost are measured from each task's workload and selected server speed. Total cost is the sum of task execution time times that server's rate.
+
+## Objective function
+
+The minimized scalar objective is
+
+`fitness = α × makespan / time_ref + (1 − α) × total_cost / cost_ref + unallocated_penalty`.
+
+`time_ref` is the makespan of the minimum-makespan greedy schedule and `cost_ref` is the cost of the minimum-cost greedy schedule on the same task set. These reference values are normalization scales, not proven lower bounds. The per-task unallocated penalty is positive and linear. Results are comparable within the same task count, seed, and α.
+
+## GA and MA design
+
+- Parent selection options: tournament (default, size 3), roulette selection for the minimization score, and rank selection.
+- Crossover options: uniform (default), one-point, and two-point.
+- Mutation options: random feasible server reassignment (default) and feasible task-gene swap.
+- Survivor options: generational replacement with configurable elitism, and μ+λ selection that chooses the best population-size subset from parents and offspring.
+- The MA has the same evolutionary pipeline as the GA. It hill-climbs the best configured fraction of children, testing feasible one-task server moves and task swaps, and retains a change only when it improves the objective.
+- Both algorithms can stop at a maximum candidate-evaluation count or a runtime limit. The main study uses a fixed candidate-evaluation budget for the primary comparison; wall-clock comparisons are supplementary.
+
+## Experiment design
+
+- Main comparison: 20, 50, 100, and 200 tasks; seeds 0–9; α ∈ {0, 0.5, 1}; 6,000 candidate evaluations for each GA and MA run.
+- Runtime comparison: the same task sets and objective weights, with a task-size-specific wall-clock limit.
+- Baselines: minimum-cost and minimum-completion-time greedy schedules. The minimum-cost baseline is optimal for α = 0 under this model; the minimum-time baseline is optimal for α = 1 only relative to its own greedy reference.
+- Parameter study: 50 and 100 tasks; seeds 0–4; α = 0.5; 4,000 candidate evaluations. It varies population size, parent-selection method, tournament size, crossover type, mutation type and rate, survivor method, elitism, and MA local-search rate and steps one factor at a time.
+- Statistical analysis reports means, standard deviations, medians, paired Wilcoxon signed-rank comparisons, and Holm correction within each comparison/metric family across task-size × α scopes. Pooled rows combine scopes and are exploratory.
+
+## Limitations to state in the report
+
+- Synthetic task demands and five fixed server types limit claims about production systems.
+- The simulator does not model network transfer, energy, service-level deadlines, task dependencies, failures, price variation, server startup, dynamic requests, or task migration.
+- Task order is fixed by index, so an allocation chromosome cannot optimize execution order.
+- Cost is based on the chosen server and task duration; overlap does not change the bill.
+- α = 0 is a degenerate cost-only setting: the minimum-cost baseline defines `cost_ref` and has fitness 1 by construction. The α = 0.5 and α = 1 results are more useful for comparing schedules.
+- A fixed evaluation count does not guarantee equal CPU work: the MA's local search evaluates a neighborhood incrementally. Report runtime with fitness. Runtime-limited comparisons depend on machine load and hardware.
+- Five seeds in the parameter study support exploratory comparisons but are not enough for broad claims about small differences.

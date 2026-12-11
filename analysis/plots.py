@@ -100,6 +100,91 @@ def plot_convergence_curves(history_df: pd.DataFrame, out_dir: Path, alpha: floa
     return out_path
 
 
+def plot_algorithm_convergence(history_df: pd.DataFrame, perf_df: pd.DataFrame,
+                               out_dir: Path, algorithm: str, alpha: float = 0.5,
+                               initial_evals: int = 40):
+    """Save a standalone per-task-size convergence figure for one optimizer."""
+    if algorithm not in {"GA", "MA"}:
+        raise ValueError("algorithm must be 'GA' or 'MA'.")
+    sub = history_df[(history_df["alpha"] == alpha) & (history_df["algorithm"] == algorithm)]
+    task_sizes = sorted(sub["task_count"].unique())
+    if not task_sizes:
+        return None
+
+    totals = perf_df.set_index(["task_count", "alpha", "seed", "algorithm"])["evaluations"].to_dict()
+    ncols = min(2, len(task_sizes))
+    nrows = (len(task_sizes) + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(6 * ncols, 4 * nrows), squeeze=False)
+
+    for ax, task_count in zip(axes.flat, task_sizes):
+        runs = sub[sub["task_count"] == task_count]
+        curves, run_totals = [], []
+        for seed, group in runs.groupby("seed"):
+            total = totals.get((task_count, alpha, seed, algorithm))
+            if total is None:
+                continue
+            run_totals.append(total)
+            curves.append((group.sort_values("generation")["fitness"].to_numpy(), total))
+        if curves:
+            grid = np.linspace(initial_evals, min(run_totals), 200)
+            matrix = np.vstack([history_on_eval_grid(h, total, initial_evals, grid) for h, total in curves])
+            mean = matrix.mean(axis=0)
+            std = matrix.std(axis=0, ddof=1) if len(matrix) > 1 else np.zeros(len(grid))
+            ax.plot(grid, mean, label=algorithm, linewidth=2.2, color="#2369aa" if algorithm == "GA" else "#d0584c")
+            ax.fill_between(grid, mean - std, mean + std, alpha=0.16, color="#2369aa" if algorithm == "GA" else "#d0584c")
+        ax.set_title(f"{task_count} tasks · α={alpha}")
+        ax.set_xlabel("Fitness evaluations")
+        ax.set_ylabel("Best fitness (lower is better)")
+        ax.grid(alpha=0.25)
+
+    for ax in axes.flat[len(task_sizes):]:
+        ax.set_visible(False)
+    fig.suptitle(f"{algorithm} Convergence by Workload", fontsize=14)
+    fig.tight_layout()
+    out_path = out_dir / f"{algorithm.lower()}_convergence.png"
+    fig.savefig(out_path, dpi=160)
+    plt.close(fig)
+    return out_path
+
+
+def plot_parameter_effects(sweep_df: pd.DataFrame, out_dir: Path, algorithm: str):
+    """Plot one-factor sweep means with across-run standard deviations."""
+    sub = sweep_df[sweep_df["algorithm"] == algorithm]
+    parameters = list(dict.fromkeys(sub["parameter"].tolist()))
+    if not parameters:
+        return None
+    ncols = 2
+    nrows = (len(parameters) + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(12, 3.2 * nrows), squeeze=False)
+    color = "#2369aa" if algorithm == "GA" else "#d0584c"
+
+    for ax, parameter in zip(axes.flat, parameters):
+        part = sub[sub["parameter"] == parameter]
+        values = list(dict.fromkeys(part["value"].tolist()))
+        grouped = part.groupby("value")["fitness"].agg(["mean", "std"]).reindex(values)
+        means = grouped["mean"].to_numpy()
+        deviations = grouped["std"].fillna(0.0).to_numpy()
+        x = np.arange(len(values))
+        ax.errorbar(x, means, yerr=deviations, fmt="o-", color=color, linewidth=1.8,
+                    markersize=5, capsize=3)
+        ax.set_xticks(range(len(values)), values, rotation=25, ha="right")
+        ax.set_title(parameter.replace("_", " ").title())
+        ax.set_ylabel("Mean fitness (lower is better)")
+        lower = float(np.min(means - deviations))
+        upper = float(np.max(means + deviations))
+        padding = max((upper - lower) * 0.18, 0.003)
+        ax.set_ylim(max(0.0, lower - padding), upper + padding)
+        ax.grid(axis="y", alpha=0.25)
+    for ax in axes.flat[len(parameters):]:
+        ax.set_visible(False)
+    fig.suptitle(f"{algorithm} Parameter Effects · α=0.5", fontsize=14)
+    fig.tight_layout()
+    out_path = out_dir / f"{algorithm.lower()}_parameter_effects.png"
+    fig.savefig(out_path, dpi=160)
+    plt.close(fig)
+    return out_path
+
+
 def plot_cost_makespan_bars(perf_df: pd.DataFrame, out_dir: Path, alpha: float = 0.5):
     sub = perf_df[perf_df["alpha"] == alpha]
     algs = _ordered_algs(sub["algorithm"].unique())
@@ -233,11 +318,20 @@ def generate_all_plots(results_dir=RESULTS_DIR) -> list[Path]:
 
     paths = [
         plot_convergence_curves(hist_eq, out_dir, perf_df=perf_eq),
+        plot_algorithm_convergence(hist_eq, perf_eq, out_dir, "GA"),
+        plot_algorithm_convergence(hist_eq, perf_eq, out_dir, "MA"),
         plot_cost_makespan_bars(perf_eq, out_dir),
         plot_utilization(perf_eq, out_dir),
         plot_runtime(perf_eq, out_dir),
         plot_ga_vs_ma(perf_df, out_dir),
     ]
+    sweep_file = results_dir / "parameter_sweep.csv"
+    if sweep_file.exists():
+        sweep_df = pd.read_csv(sweep_file)
+        paths.extend([
+            plot_parameter_effects(sweep_df, out_dir, "GA"),
+            plot_parameter_effects(sweep_df, out_dir, "MA"),
+        ])
     paths = [p for p in paths if p is not None]
     for p in paths:
         print(f"Saved plot: {p}")
