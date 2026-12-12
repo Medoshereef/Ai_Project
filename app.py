@@ -77,8 +77,8 @@ section[data-testid="stSidebar"] {
 </style>
             
 <div class="hero">
-  <h1>Cloud Resource Allocation</h1>
-  <p>Intelligent task scheduling and resource optimization with Genetic Algorithm (GA), Memetic Algorithm (MA), and baseline heuristics.</p>
+    <h1>Cloud Resource Allocation</h1>
+    <p>Intelligent task scheduling and resource optimization with Genetic Algorithm (GA), Memetic Algorithm (MA), and baseline heuristics.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -101,6 +101,28 @@ population = st.sidebar.slider("Population Size", 10, 100, 30, 5)
 generations = st.sidebar.slider("Number of Generations", 10, 500, 100, 10)
 mutation = st.sidebar.slider("Mutation Rate", 0.0, 0.5, 0.05, 0.01)
 crossover = st.sidebar.slider("Crossover Rate", 0.0, 1.0, 0.8, 0.05)
+
+selection_method = st.sidebar.selectbox("Selection Method",
+                                            ["Tournament", "Roulette", "Rank"], 
+                                            index=0)
+tournament_k = 3
+if(selection_method == "Tournament"):
+    tournament_k = st.sidebar.slider("Tournament Size (K)", 1, population, 3, 1)
+
+crossover_method = st.sidebar.selectbox("Crossover Method", 
+                                            ["Uniform", "One_point", "Two_point"],
+                                            index=0)
+mutation_method = st.sidebar.selectbox("Mutation Method",
+                                            ["Random", "Swap"],
+                                            index=0)
+
+survivor_method = st.sidebar.selectbox("Survivor Method",
+                                            ["Generational", "Plus"],
+                                            index=0)
+elitism = 2
+if(survivor_method == "Generational"): 
+    elitism = st.sidebar.slider("Elitism", 0, population, 2, 1)
+
 local_rate = st.sidebar.slider("MA Local Search Rate", 0.0, 1.0, 0.2, 0.05)
 local_steps = st.sidebar.slider("Local Search Steps", 0, 20, 5)
 
@@ -108,7 +130,17 @@ label_to_key = {
                     "Min Cost":"min_cost",
                     "Min Time":"min_time", 
                     "GA":"GA",
-                    "MA":"MA"
+                    "MA":"MA",
+                    "Tournament":"tournament",
+                    "Roulette":"roulette",
+                    "Rank":"rank",
+                    "Uniform":"uniform",
+                    "One_point":"one_point",
+                    "Two_point":"two_point",
+                    "Random":"random",
+                    "Swap":"swap",
+                    "Generational":"generational",
+                    "Plus":"plus",
                 }
 
 run = st.button("Run Experiment", type="primary", use_container_width=True)
@@ -135,21 +167,31 @@ if run:
                     result["best_fitness"] = fitness(tasks, servers, result["best_allocation"], time_ref, cost_ref, alpha)
                     result["history"] = [result["best_fitness"]]
                 elif key == "GA":
-                    result = run_ga(tasks, servers, GAConfig(
-                        population_size=population, generations=generations,
-                        crossover_rate=crossover, mutation_rate=mutation,
-                        alpha=alpha, seed=int(seed)), time_ref, cost_ref)
+                    result = run_ga(tasks, servers, 
+                                    GAConfig(
+                                        population_size=population,
+                                        generations=generations,
+                                        crossover_rate=crossover,
+                                        mutation_rate=mutation,
+                                        tournament_k=tournament_k,
+                                        elitism=elitism,
+                                        alpha=alpha,
+                                        seed=int(seed),
+                                        selection_method=label_to_key[selection_method],
+                                        crossover_method=label_to_key[crossover_method],
+                                        mutation_method=label_to_key[mutation_method],
+                                        survivor_method=label_to_key[survivor_method],
+                                        ),
+                                        time_ref, 
+                                        cost_ref,
+                                            )
                 else:
                     result = run_ma(tasks, servers,
                                     MAConfig(
-                                        population_size=population,
-                                        generations=generations,
-                                        crossover_rate=crossover, 
-                                        mutation_rate=mutation,
                                         alpha=alpha, 
                                         seed=int(seed), 
                                         local_search_rate=local_rate,
-                                        local_search_steps=local_steps
+                                        local_search_steps=local_steps,
                                         )
                                     , time_ref, cost_ref)
                 results[key] = result
