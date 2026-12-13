@@ -4,7 +4,9 @@ import sys
 import time
 
 import pandas as pd
+import matplotlib.pyplot as plt
 import streamlit as st
+import altair as alt
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -54,7 +56,6 @@ div[data-testid="stStatusWidget"] {
             }
 
 div[data-testid="stMetric"] {
-            background:linear-gradient(145deg,#f8fbff,#eef4fb);
             padding:16px;
             border:1px solid #e1eaf5;
             border-radius:16px;
@@ -98,7 +99,7 @@ algorithms = st.sidebar.multiselect(
 st.sidebar.markdown("---")
 st.sidebar.markdown("### GA / MA Parameters")
 population = st.sidebar.slider("Population Size", 10, 100, 30, 5)
-generations = st.sidebar.slider("Number of Generations", 10, 500, 100, 10)
+generations = st.sidebar.slider("Number of Generations", 10, 500, 120, 10)
 mutation = st.sidebar.slider("Mutation Rate", 0.0, 0.5, 0.05, 0.01)
 crossover = st.sidebar.slider("Crossover Rate", 0.0, 1.0, 0.8, 0.05)
 
@@ -142,6 +143,23 @@ label_to_key = {
                     "Generational":"generational",
                     "Plus":"plus",
                 }
+
+def create_chart(df, metric, title):
+
+    return (
+        alt.Chart(df)
+        .mark_bar()
+        .encode(
+            x=alt.X("Task Count:O", title="Task Count"),
+            xOffset="Algorithm:N",
+            y=alt.Y(f"{metric}:Q", title="Utilization (%)"),
+            color="Algorithm:N"
+        )
+        .properties(
+            title=title,
+            height=250
+        )
+    )
 
 run = st.button("Run Experiment", type="primary", use_container_width=True)
 if run:
@@ -188,6 +206,16 @@ if run:
                 else:
                     result = run_ma(tasks, servers,
                                     MAConfig(
+                                        population_size=population,
+                                        generations=generations,
+                                        crossover_rate=crossover,
+                                        mutation_rate=mutation,
+                                        tournament_k=tournament_k,
+                                        elitism=elitism,
+                                        selection_method=label_to_key[selection_method],
+                                        crossover_method=label_to_key[crossover_method],
+                                        mutation_method=label_to_key[mutation_method],
+                                        survivor_method=label_to_key[survivor_method],
                                         alpha=alpha, 
                                         seed=int(seed), 
                                         local_search_rate=local_rate,
@@ -217,6 +245,34 @@ if run:
                 "tasks": tasks, "servers": servers, "results": results,
                 "sims": schedules, "summary": summary,
             }
+
+            #------------>Edit #1
+            if "runtime_history" not in st.session_state:
+                st.session_state["runtime_history"] = []
+
+            for name, result in results.items():
+                st.session_state["runtime_history"].append({
+                    "Task Count": num_tasks,
+                    "Algorithm": name,
+                    "Runtime": result["runtime"]
+                })
+
+            sims = {
+                    name: simulate(tasks, servers, result["best_allocation"])
+                    for name, result in results.items()
+                }
+            
+            if "utilization_history" not in st.session_state:
+                st.session_state["utilization_history"] = []
+
+            for name, sim in sims.items():
+                st.session_state["utilization_history"].append({
+                    "Task Count": num_tasks,
+                    "Algorithm": name,
+                    "CPU Utilization (%)": sim["cpu_utilization"],
+                    "RAM Utilization (%)": sim["ram_utilization"]
+                })
+
             status.success("Experiment completed successfully.")
         except Exception as exc:
             st.error(f"An error occurred while running the experiment: {exc}")
@@ -252,10 +308,13 @@ else:
                                     "Total Cost":st.column_config.NumberColumn(format="%.5f"),
                                     "Runtime (s)":st.column_config.NumberColumn(format="%.4f")})
         chart_df = summary.set_index("Algorithm")[["Makespan (s)", "Total Cost"]]
+
+        
         st.markdown("### Execution Time & Cost")
         st.bar_chart(chart_df)
+
         st.download_button("Download Results (CSV)", summary.to_csv(index=False).encode("utf-8-sig"),
-                            file_name="allocation_results.csv", mime="text/csv")
+                                file_name="allocation_results.csv", mime="text/csv")
     with tab2:
         chosen = st.selectbox("View task allocation for", list(results.keys()))
         allocation = results[chosen]["best_allocation"]
@@ -277,13 +336,41 @@ else:
             st.dataframe(sched, use_container_width=True, hide_index=True)
     with tab3:
         convergence = []
+        ga_convergance = []
+        ma_convergance = []
+
+        for name in ["GA"]:
+            if name in results:
+                for gen, val in enumerate(results[name]["history"]):
+                    ga_convergance.append({"Generation":gen, "Fitness":val, "Algorithm":name})
+
+        for name in ["MA"]:
+            if name in results:
+                for gen, val in enumerate(results[name]["history"]):
+                    ma_convergance.append({"Generation":gen, "Fitness":val, "Algorithm":name})
+
         for name in ["GA", "MA"]:
             if name in results:
                 for gen, val in enumerate(results[name]["history"]):
                     convergence.append({"Generation":gen, "Fitness":val, "Algorithm":name})
-        if convergence:
-            conv_df = pd.DataFrame(convergence)
-            st.line_chart(conv_df.pivot(index="Generation", columns="Algorithm", values="Fitness"))
+
+        if ga_convergance or ma_convergance:
+
+            if ga_convergance:
+                st.markdown("GA Convergance")
+                ga_df = pd.DataFrame(ga_convergance)
+                st.line_chart(ga_df.pivot(index="Generation", columns="Algorithm", values="Fitness"))
+            
+            if ma_convergance:
+                st.markdown("MA Convergance")
+                ma_df = pd.DataFrame(ma_convergance)
+                st.line_chart(ma_df.pivot(index="Generation", columns="Algorithm", values="Fitness"))
+
+            if ga_convergance and ma_convergance:
+                st.markdown("GA/MA Convergance")
+                conv_df = pd.DataFrame(convergence)
+                st.line_chart(conv_df.pivot(index="Generation", columns="Algorithm", values="Fitness"))
+
             st.caption("A lower fitness value indicates a better solution. Baseline heuristics do not produce a generation history.")
         else:
             st.info("Run GA or MA to display the convergence curve.")
@@ -305,5 +392,27 @@ else:
         st.dataframe(pd.DataFrame(resource_rows), use_container_width=True, hide_index=True)
         util = pd.DataFrame(resource_rows).set_index("Server")[["Peak CPU Used", "Peak RAM Used"]]
         st.bar_chart(util)
+        col1, col2 = st.columns(2)
+        utilization_df = pd.DataFrame(st.session_state["utilization_history"])
+
+        with col1:
+            st.altair_chart(
+                create_chart(
+                    utilization_df,
+                    "CPU Utilization (%)",
+                    "Mean CPU Utilization (%)"
+                ),
+                use_container_width=True
+            )
+
+        with col2:
+            st.altair_chart(
+                create_chart(
+                    utilization_df,
+                    "RAM Utilization (%)",
+                    "Mean RAM Utilization (%)"
+                ),
+                use_container_width=True
+            )
 
 st.markdown("---")
