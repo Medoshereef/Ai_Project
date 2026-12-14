@@ -108,7 +108,7 @@ selection_method = st.sidebar.selectbox("Selection Method",
                                             index=0)
 tournament_k = 3
 if(selection_method == "Tournament"):
-    tournament_k = st.sidebar.slider("Tournament Size (K)", 1, population, 3, 1)
+    tournament_k = st.sidebar.slider("Tournament Size (K)", 2, population, 3, 1)
 
 crossover_method = st.sidebar.selectbox("Crossover Method", 
                                             ["Uniform", "One_point", "Two_point"],
